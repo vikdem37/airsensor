@@ -1,11 +1,9 @@
 # AirSensor
 
-TODO: rewrite readme
 A small server that monitors air-raid alerts in **Lviv oblast, per raion**. It reads the JSON
 backend of the public [alerts.in.ua](https://alerts.in.ua/) map directly, with one GET per poll
-and no token. A headless-Chromium scraper of the map is kept as a backup. It keeps an alert history in
-PostgreSQL and logs every failure in structured JSON: source errors, internet loss and service
-events. Optionally, it sends a daily Telegram report.
+and no token. It keeps an alert history in PostgreSQL and logs every failure in structured JSON: 
+source errors, internet loss and service events. Optionally, it sends a daily Telegram report.
 
 ## Quick start
 
@@ -22,16 +20,30 @@ docker compose logs -f collector
 
 ## How it works
 
+```mermaid
+flowchart TB
+  subgraph source ["Alert source"]
+    json["api.alerts.in.ua JSON"] --> alerts["AlertsApi"]
+    page["the map page<br/>SOURCE_MODE=browser"] --> scraper["Scraper"]
+  end
+
+  alerts --> ok["{raion: Alert(type, level) | None}"]
+  scraper --> ok
+  alerts --> err["SourceError(kind)"]
+  scraper --> err
+
+  ok --> collector["Collector"] --> tracker["Tracker"] --> db[("PostgreSQL")]
+  err --> retry["backoff, re-open the source"]
+  retry --> source
+
+  collector --> conn["Connectivity<br/>probes 8.8.8.8 / 1.1.1.1<br/>state + outages"]
+  conn --> db
+
+  db --> http["HTTP API"]
+  db --> report["Daily report"] --> telegram["Telegram"]
 ```
-api.alerts.in.ua JSON ──► AlertsApi ─┐
-  (or, SOURCE_MODE=browser:           ├─{raion: Alert(type, level)|None}──► Collector ──► Tracker ──► PostgreSQL ◄── HTTP API
-   the map page ──► Scraper) ─────────┘          │ SourceError(kind)          │                          ▲
-                                                 ▼                            ▼                          │
-                                          (backoff, re-open      Connectivity: probes 8.8.8.8 / 1.1.1.1,
-                                           the source)           state + outages ──────────────────────┤
-                                                                                           └── Daily report ──► Telegram
-logs: logs/events.jsonl, logs/connectivity.jsonl, stdout
-```
+
+Logs go to `logs/events.jsonl`, `logs/connectivity.jsonl`, and stdout.
 
 | Module | Responsibility |
 |---|---|
@@ -82,6 +94,7 @@ With `SOURCE_MODE=browser` the old scraper reads the rendered map instead. The p
 open between polls, and the scraper only **observes** the page's own feed requests. It cannot
 see the alert level, so `alert_level` stays empty. The Docker image is still the Playwright
 image so that this mode keeps working.
+Please note that the scraper is due to be removed in the future.
 
 ## Error handling
 
@@ -258,7 +271,7 @@ API decoding and validation and the error-handling rules: config validation,
 error classification, backoff, outages and source-vs-internet detection, the UNKNOWN-state rules,
 restart recovery, Telegram retries, API error responses and log formatting.
 
-## Facts checked on the live API (2026-11-19)
+## Facts checked on the live API
 
 - `GET api.alerts.in.ua/v3/alerts/active.json` answers 200 with plain JSON to a client with no
   cookies, no `Authorization` header and a plain `AirSensor/<version>` User-Agent. Cloudflare
@@ -271,7 +284,7 @@ restart recovery, Telegram retries, API error responses and log formatting.
 - On the map page, some location names use Latin look-alike letters (e.g. «Вoвчaнськa»).
   The API uses uids, so this does not affect the default source.
 
-## Facts checked on the live site (2026-11-18, browser mode)
+## Facts checked on the live site (browser mode)
 
 - Headless Chromium loads https://alerts.in.ua/ without a Cloudflare challenge (from one home
   connection; this may change).
